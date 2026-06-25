@@ -1,0 +1,11 @@
+# Build the demo_server (trust-trace broker API) image from Dockerfile.demo.
+# Usage: gcloud builds submit --config cloudbuild.demo.yaml --substitutions=_IMG=<image>
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['build', '-f', 'Dockerfile.demo', '-t', '${_IMG}', '.']
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '${_IMG}']
+images:
+  - '${_IMG}'
+options:
+  machineType: 'E2_HIGHCPU_8'

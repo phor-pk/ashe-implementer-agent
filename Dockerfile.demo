@@ -1,0 +1,24 @@
+# Copyright 2026 Patrick Karle / ASHE. SPDX-License-Identifier: Apache-2.0
+# Container for the live trust-trace broker API (demo_server) behind ashe.phor.io/demo.
+# No Node needed: the MCP server is pure-Python (app/ashe_target_mcp.py, launched via
+# sys.executable), unlike the A2A agent image.
+
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir uv==0.8.13
+
+WORKDIR /code
+
+COPY ./pyproject.toml ./README.md ./uv.lock* ./
+COPY ./app ./app
+COPY ./sample-app ./sample-app
+COPY ./demo_server.py ./trust_trace.py ./
+COPY ./trust-trace ./trust-trace
+
+RUN uv sync --frozen
+
+EXPOSE 8080
+
+# demo_server exposes /mediate /run /counterfactual /skills /lease /pubkey /catalog,
+# with CORS allowing ashe.phor.io. /run uses Vertex via ADC (no API key in cloud).
+CMD ["uv", "run", "uvicorn", "demo_server:api", "--host", "0.0.0.0", "--port", "8080"]

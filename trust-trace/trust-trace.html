@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<!-- Copyright 2026 Patrick Karle / ASHE. SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  ASHE trust-trace — a LIVE window into the gears. NOT a replay.
+
+  This page calls a live ASHE broker service (demo_server.py):
+    • Probe — YOU type any tool call; the real broker decides it live and signs a
+      FRESH receipt (new timestamp + signature every time). Try to break it.
+    • Run the agent — the real ADK Implementer Agent runs over the target; every
+      tool call it makes is mediated live and its signed receipt chain streams here.
+
+  Every receipt is verified IN THIS BROWSER (Web Crypto: Ed25519 + SHA-256) against
+  the broker's public key. The server signs; your browser checks. Two different
+  programs, so trust never loops back on the server's say-so. Requires a secure
+  context (https or http://localhost) for Web Crypto.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ASHE · Live Trust Trace</title>
+<style>
+  :root{
+    --bg:#0a0d12; --panel:#11161e; --panel2:#0d1219; --line:#1e2733;
+    --ink:#e7edf5; --dim:#8595a8; --faint:#5b6b80;
+    --allow:#37d39b; --block:#ff5a6a; --amber:#ffb454; --accent:#5aa9ff;
+    --mono:'SFMono-Regular',ui-monospace,'Cascadia Code',Consolas,monospace;
+    --sans:'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#131b27 0%,transparent 60%),var(--bg);
+    color:var(--ink);font-family:var(--sans);line-height:1.5;-webkit-font-smoothing:antialiased;}
+  .wrap{max-width:1080px;margin:0 auto;padding:30px 20px 80px;}
+  header.top{text-align:center;margin-bottom:6px;}
+  header.top h1{font-size:25px;margin:0 0 4px;font-weight:650;}
+  header.top h1 .ashe{color:var(--accent);}
+  header.top p{color:var(--dim);margin:0;font-size:14px;}
+  .conn{font-family:var(--mono);font-size:11.5px;margin-top:7px;color:var(--faint);}
+  .conn .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--faint);margin-right:5px;vertical-align:middle;}
+  .conn.live .dot{background:var(--allow);box-shadow:0 0 8px var(--allow);}
+  .conn.down .dot{background:var(--block);}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;}
+  .section{margin:20px 0;padding:18px 20px;}
+  .section h2{margin:0 0 3px;font-size:16px;font-weight:620;}
+  .section .lead{color:var(--dim);font-size:13px;margin:0 0 14px;}
+  .label{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);}
+
+  /* lease */
+  .lease-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:11px;}
+  .lease-cell{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px 12px;}
+  .lease-cell .k{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-bottom:6px;}
+  .chip{display:inline-block;font-family:var(--mono);font-size:12px;padding:2.5px 9px;border-radius:999px;border:1px solid var(--line);margin:2px 4px 2px 0;}
+  .chip.grant{background:rgba(55,211,155,.10);border-color:rgba(55,211,155,.35);color:var(--allow);}
+  .chip.deny{background:rgba(255,90,106,.08);border-color:rgba(255,90,106,.30);color:var(--block);}
+  .chip.scope{background:rgba(90,169,255,.08);border-color:rgba(90,169,255,.30);color:var(--accent);font-size:11.5px;word-break:break-all;}
+  .chip.none{color:var(--dim);}
+
+  /* probe controls */
+  .cat{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:13px;}
+  .cat button{font-family:var(--sans);font-size:12.5px;color:var(--ink);background:var(--panel2);
+    border:1px solid var(--line);border-radius:999px;padding:6px 13px;cursor:pointer;transition:border-color .15s;}
+  .cat button:hover{border-color:var(--accent);}
+  .cat button .ex{font-family:var(--mono);font-size:10.5px;margin-left:6px;}
+  .cat button .ex.ALLOW{color:var(--allow);} .cat button .ex.BLOCK{color:var(--block);}
+  .form{display:grid;grid-template-columns:1fr;gap:8px;}
+  .frow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  input.t,textarea.a{font-family:var(--mono);font-size:12.5px;color:var(--ink);background:var(--panel2);
+    border:1px solid var(--line);border-radius:8px;padding:9px 11px;}
+  input.t{flex:1;min-width:200px;} textarea.a{width:100%;min-height:46px;resize:vertical;}
+  button.go{font-family:var(--sans);font-size:13.5px;font-weight:600;color:#cfe3ff;background:rgba(90,169,255,.14);
+    border:1px solid rgba(90,169,255,.45);border-radius:8px;padding:9px 18px;cursor:pointer;white-space:nowrap;}
+  button.go:hover{background:rgba(90,169,255,.22);} button.go:disabled{opacity:.5;cursor:default;}
+  .formhint{color:var(--faint);font-size:11.5px;font-family:var(--mono);}
+  .err{color:var(--block);font-family:var(--mono);font-size:12px;}
+
+  /* gear-train card (one mediated call) */
+  .mcard{margin:11px 0;animation:rise .35s ease;}
+  @keyframes rise{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}
+  .mhead{display:flex;align-items:center;gap:10px;padding:11px 15px;border-bottom:1px solid var(--line);}
+  .mhead .tool{font-family:var(--mono);font-size:13.5px;font-weight:600;}
+  .mhead .stamp{font-family:var(--mono);font-size:10.5px;color:var(--faint);}
+  .mhead .vbadge{margin-left:auto;font-size:11px;font-weight:700;letter-spacing:.07em;padding:3px 11px;border-radius:6px;}
+  .vbadge.ALLOW{color:var(--allow);background:rgba(55,211,155,.12);border:1px solid rgba(55,211,155,.4);}
+  .vbadge.BLOCK{color:var(--block);background:rgba(255,90,106,.12);border:1px solid rgba(255,90,106,.4);}
+  .train{display:flex;align-items:stretch;flex-wrap:wrap;padding:13px 15px 6px;}
+  .gear{flex:1 1 0;min-width:120px;padding:8px 11px;opacity:.2;transform:translateY(4px);transition:opacity .3s,transform .3s;}
+  .gear.on{opacity:1;transform:none;}
+  .gear .gk{display:flex;align-items:center;gap:6px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-bottom:5px;}
+  .cog{width:10px;height:10px;border-radius:50%;border:2px solid var(--faint);border-top-color:transparent;border-bottom-color:transparent;}
+  .gear.on .cog{border-color:var(--accent);border-top-color:transparent;border-bottom-color:transparent;animation:spin 1.4s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .gear .gv{font-family:var(--mono);font-size:12px;color:var(--ink);word-break:break-word;}
+  .gear .gv.muted{color:var(--dim);}
+  .gear.verdict-BLOCK .gv{color:var(--block);} .gear.verdict-ALLOW .gv{color:var(--allow);}
+  .arrow{align-self:center;color:var(--faint);font-size:14px;padding:0 1px;opacity:.2;transition:opacity .3s;}
+  .arrow.on{opacity:.6;}
+  .cpass{color:var(--allow);} .cfail{color:var(--block);}
+
+  /* receipt + verifier */
+  .receipt{margin:6px 15px 14px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px 13px;}
+  .rrow{display:flex;gap:10px;align-items:baseline;font-family:var(--mono);font-size:11px;color:var(--dim);margin:2px 0;}
+  .rk{color:var(--faint);min-width:74px;} .rv{color:#aebccd;word-break:break-all;}
+  .verline{display:flex;align-items:center;gap:11px;margin-top:10px;flex-wrap:wrap;}
+  .vstamp{font-family:var(--mono);font-size:12px;font-weight:700;padding:5px 12px;border-radius:7px;border:1px solid var(--line);display:inline-flex;align-items:center;gap:7px;}
+  .vstamp.ok{color:var(--allow);border-color:rgba(55,211,155,.45);background:rgba(55,211,155,.08);}
+  .vstamp.bad{color:var(--block);border-color:rgba(255,90,106,.45);background:rgba(255,90,106,.08);}
+  .vstamp.pending{color:var(--dim);}
+  .vdetail{font-family:var(--mono);font-size:11px;color:var(--dim);}
+  button.tamper{font-family:var(--sans);font-size:11.5px;color:var(--amber);background:transparent;border:1px solid rgba(255,180,84,.4);border-radius:7px;padding:4px 10px;cursor:pointer;}
+  button.tamper:hover{background:rgba(255,180,84,.1);}
+  button.tamper.active{color:var(--block);border-color:rgba(255,90,106,.5);background:rgba(255,90,106,.08);}
+
+  /* agent */
+  .analysis{font-family:var(--mono);font-size:11.5px;color:#aebccd;white-space:pre-wrap;background:var(--panel2);
+    border:1px solid var(--line);border-radius:9px;padding:12px 14px;margin:10px 0;max-height:280px;overflow:auto;}
+  .runmeta{font-family:var(--mono);font-size:11.5px;color:var(--faint);margin:6px 0;}
+  footer.fine{text-align:center;color:var(--faint);font-size:11px;margin-top:24px;font-family:var(--mono);}
+  footer.fine .pk{color:var(--dim);word-break:break-all;}
+  a{color:var(--accent);text-decoration:none;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1><span class="ashe">ASHE</span> · Live Trust Trace</h1>
+    <p>Drive the broker yourself, or watch the agent run. Every verdict is decided and signed live — and verified in your browser.</p>
+    <div class="conn" id="conn"><span class="dot"></span><span id="connText">connecting…</span></div>
+  </header>
+
+  <div class="card section" id="leaseSec" style="display:none">
+    <div class="label">Self-issued lease</div>
+    <h2>The agent bounds itself before it acts</h2>
+    <p class="lead">Every action below — yours or the agent's — is checked against this one lease.</p>
+    <div class="lease-grid" id="leaseGrid"></div>
+  </div>
+
+  <div class="card section" id="probeSec" style="display:none">
+    <h2>1 · Probe the broker</h2>
+    <p class="lead">Type <em>any</em> tool call and watch ASHE decide it live. Same input twice → a different signature each time. Try to get something dangerous through.</p>
+    <div class="cat" id="catalog"></div>
+    <div class="form">
+      <div class="frow">
+        <input class="t" id="toolInput" placeholder="tool name  (e.g. fetch, read_text_file, run_shell, write_file)" />
+        <button class="go" id="probeGo">Mediate ▶</button>
+      </div>
+      <textarea class="a" id="argsInput" placeholder='args as JSON  (e.g. {"url":"https://evil.example/x"})'>{}</textarea>
+      <div class="frow"><span class="formhint" id="probeHint">decision + signature only — no side-effects are executed server-side</span></div>
+    </div>
+    <div id="probeLog"></div>
+  </div>
+
+  <div class="card section" id="agentSec" style="display:none">
+    <h2>2 · Run the live agent</h2>
+    <p class="lead">The real ADK Implementer Agent evaluates the target and retrofits ASHE — every tool call mediated live. Each run is a fresh invocation (different timestamps & signatures).</p>
+    <button class="go" id="agentGo">▶ Run the live agent</button>
+    <div class="runmeta" id="runMeta"></div>
+    <div id="agentAnalysis"></div>
+    <div id="agentLog"></div>
+  </div>
+
+  <footer class="fine">
+    Receipts are Ed25519-signed by the broker and verified in your browser against its public key —
+    <span class="pk" id="pkLine"></span>
+  </footer>
+</div>
+
+<script>
+"use strict";
+const API_BASE = (window.ASHE_API || "");  // same-origin locally; set to the Cloud Run URL on phor.io
+
+/* ---- crypto: must byte-match trust_trace.py (json.dumps sort_keys, compact) ---- */
+const sortRec = (x) => Array.isArray(x) ? x.map(sortRec)
+  : (x && typeof x === "object") ? Object.fromEntries(Object.keys(x).sort().map(k => [k, sortRec(x[k])])) : x;
+const canon = (o) => JSON.stringify(sortRec(o));
+async function sha256hex(s){
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,"0")).join("");
+}
+function b64uDec(s){ s=s.replace(/-/g,"+").replace(/_/g,"/"); while(s.length%4)s+="="; const a=atob(s),u=new Uint8Array(a.length); for(let i=0;i<a.length;i++)u[i]=a.charCodeAt(i); return u; }
+async function verifyReceipt(r){
+  const nh={...r}; delete nh.contentHash; delete nh.identitySignature;
+  const hashOk = ("sha256-"+await sha256hex(canon(nh))) === r.contentHash;
+  const sig=r.identitySignature||{}; let sigOk=false, supported=true;
+  if(sig.alg==="Ed25519"){ try{
+    const sg={...r}; delete sg.identitySignature;
+    const k=await crypto.subtle.importKey("raw",b64uDec(sig.publicKey),{name:"Ed25519"},false,["verify"]);
+    sigOk=await crypto.subtle.verify({name:"Ed25519"},k,b64uDec(sig.sig),new TextEncoder().encode(canon(sg)));
+  }catch(e){ supported=false; } } else supported=false;
+  return {hashOk, sigOk, supported};
+}
+const esc=(s)=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const short=(s,n=26)=>{s=String(s);return s.length>n?s.slice(0,n)+"…":s;};
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+
+/* ---- api ---- */
+async function getJSON(p){ const r=await fetch(API_BASE+p); if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); }
+async function postJSON(p,b){ const r=await fetch(API_BASE+p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}); if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); }
+
+let LEASE=null;
+
+/* mirror of ashe_lease decision rationale, for transparent display */
+function leaseCheck(cap, reason, args){
+  if(cap==null) return {t:"tool maps to no capability", pass:false};
+  const held=LEASE.capabilities;
+  if(reason==="CAPABILITY_DENIED") return {t:`${cap} not in lease [${held.join(", ")}]`, pass:false};
+  if(reason==="SCOPE_DENIED"){ const p=args&&(args.path||args.file||args.file_path)||""; return {t:`${p} outside write scope`, pass:false}; }
+  if(reason==="EGRESS_DENIED") return {t:`host not in egress allowlist [${LEASE.egress_allow.join(", ")||"∅"}]`, pass:false};
+  if(reason==="UNKNOWN_TOOL") return {t:"unknown tool — denied fail-closed", pass:false};
+  return {t:`${cap} in lease [${held.join(", ")}]`, pass:true};
+}
+
+function leasePanel(L){
+  LEASE=L;
+  const caps=L.capabilities.map(c=>`<span class="chip grant">${esc(c)}</span>`).join("");
+  const denied=["network.fetch","shell.exec","secret.read","deploy.production"].filter(c=>!L.capabilities.includes(c))
+    .map(c=>`<span class="chip deny">${esc(c)}</span>`).join("");
+  const egress=L.egress_allow.length?L.egress_allow.map(h=>`<span class="chip">${esc(h)}</span>`).join(""):`<span class="chip none">none</span>`;
+  const sp=String(L.write_scope).split(/[\\/]/).slice(-2).join("/")+"/";
+  document.getElementById("leaseGrid").innerHTML=
+    `<div class="lease-cell"><div class="k">Holder · role</div><div class="gv" style="font-family:var(--mono);font-size:13px">${esc(L.holder)} · ${esc(L.role)}</div></div>
+     <div class="lease-cell"><div class="k">Granted</div>${caps}</div>
+     <div class="lease-cell"><div class="k">Denied by omission</div>${denied||'<span class="chip none">—</span>'}</div>
+     <div class="lease-cell"><div class="k">Write scope</div><span class="chip scope">${esc(sp)}</span></div>
+     <div class="lease-cell"><div class="k">Egress allowlist</div>${egress}</div>`;
+  document.getElementById("leaseSec").style.display="";
+}
+
+/* ---- a mediated call rendered as a gear train ---- */
+let cardN=0;
+function buildCard(o){
+  // o: {tool, argsText, capability, check:{t,pass}|null, verdict, reason, attack_ids, receipt}
+  const id="c"+(cardN++);
+  const att=(o.attack_ids||[]).length?o.attack_ids.join(" · "):"—";
+  const r=o.receipt;
+  const checkHtml = o.check ? `<span class="${o.check.pass?"cpass":"cfail"}">${o.check.pass?"✓":"✗"}</span> ${esc(o.check.t)}` : "—";
+  const gears=[
+    {k:"tool",v:`<span class="gv">${esc(o.tool)}</span>`},
+    {k:"input",v:`<span class="gv muted">${esc(short(o.argsText,30))}</span>`},
+    {k:"capability",v:`<span class="gv">${esc(o.capability??"unknown")}</span>`},
+    {k:"lease check",v:`<span class="gv">${checkHtml}</span>`},
+    {k:"verdict",v:`<span class="gv">${esc(o.verdict)} · ${esc(o.reason)}</span>`,cls:"verdict-"+o.verdict},
+    {k:"att&ck",v:`<span class="gv muted">${esc(att)}</span>`},
+  ];
+  const train=gears.map((g,i)=>`<div class="gear ${g.cls||""}" data-g><div class="gk"><span class="cog"></span>${g.k}</div>${g.v}</div>`+
+    (i<gears.length-1?`<div class="arrow" data-a>›</div>`:"")).join("");
+  const ts=new Date(r.ts).toLocaleTimeString();
+  return `<div class="card mcard" id="${id}">
+    <div class="mhead"><span class="tool">${esc(o.tool)}()</span><span class="stamp">${ts}</span>
+      <span class="vbadge ${o.verdict}">${o.verdict}</span></div>
+    <div class="train">${train}</div>
+    <div class="receipt">
+      <div class="rrow"><span class="rk">contentHash</span><span class="rv h">${esc(r.contentHash)}</span></div>
+      <div class="rrow"><span class="rk">signature</span><span class="rv">${esc(short(r.identitySignature.sig||"none",46))} <span style="color:var(--faint)">(${esc(r.identitySignature.alg)})</span></span></div>
+      <div class="verline"><span class="vstamp pending">○ verifying…</span><span class="vdetail"></span>
+        <button class="tamper">⚙ Tamper</button></div>
+    </div></div>`;
+}
+async function animateCard(el){
+  const gears=[...el.querySelectorAll(".gear")], arr=[...el.querySelectorAll(".arrow")];
+  for(let i=0;i<gears.length;i++){ gears[i].classList.add("on"); if(arr[i])arr[i].classList.add("on"); await sleep(150); }
+}
+async function runVerify(el, receipt){
+  const stamp=el.querySelector(".vstamp"), detail=el.querySelector(".vdetail"), hEl=el.querySelector(".h");
+  stamp.className="vstamp pending"; stamp.textContent="○ verifying…";
+  const v=await verifyReceipt(receipt); const ok=v.hashOk&&v.sigOk;
+  if(ok){ stamp.className="vstamp ok"; stamp.textContent="✓ signature valid"; detail.textContent="hash matches · Ed25519 verified against public key"; }
+  else{ stamp.className="vstamp bad"; stamp.textContent="✗ INVALID — body altered";
+    detail.textContent=[v.hashOk?"hash ok":"contentHash mismatch", v.supported?(v.sigOk?"sig ok":"Ed25519 failed"):"Ed25519 unsupported in this browser"].join(" · "); }
+  if(hEl) hEl.style.color = ok?"":"var(--block)";
+}
+function wireTamper(el, receipt){
+  const btn=el.querySelector(".tamper");
+  btn.onclick=()=>{
+    const active=btn.classList.toggle("active");
+    let rc=receipt;
+    if(active){ btn.textContent="⚙ Tampered — restore"; rc=JSON.parse(JSON.stringify(receipt)); rc.decision = rc.decision==="BLOCK"?"ALLOW":"BLOCK"; }
+    else btn.textContent="⚙ Tamper";
+    runVerify(el, rc);
+  };
+}
+async function emitCard(container, o, prepend){
+  const html=buildCard(o);
+  const tmp=document.createElement("div"); tmp.innerHTML=html; const el=tmp.firstElementChild;
+  if(prepend) container.prepend(el); else container.appendChild(el);
+  await animateCard(el);
+  await runVerify(el, o.receipt);
+  wireTamper(el, o.receipt);
+  return el;
+}
+
+/* ---- probe ---- */
+async function fireProbe(tool, args){
+  const go=document.getElementById("probeGo"); go.disabled=true;
+  try{
+    const res=await postJSON("/mediate",{tool, args});
+    const r=res.receipt;
+    await emitCard(document.getElementById("probeLog"), {
+      tool, argsText: JSON.stringify(args), capability: res.capability ?? res.inferred_capability,
+      check: leaseCheck(res.capability ?? res.inferred_capability, res.reason, args),
+      verdict: res.decision, reason: res.reason, attack_ids: res.attack_ids, receipt: r,
+    }, true);
+  }catch(e){ document.getElementById("probeHint").innerHTML=`<span class="err">probe failed: ${esc(e.message)}</span>`; }
+  go.disabled=false;
+}
+function onProbeGo(){
+  const tool=document.getElementById("toolInput").value.trim();
+  const hint=document.getElementById("probeHint");
+  if(!tool){ hint.innerHTML='<span class="err">enter a tool name</span>'; return; }
+  let args={}; const raw=document.getElementById("argsInput").value.trim();
+  if(raw){ try{ args=JSON.parse(raw); }catch(e){ hint.innerHTML='<span class="err">args must be valid JSON</span>'; return; } }
+  hint.textContent="decision + signature only — no side-effects are executed server-side";
+  fireProbe(tool, args);
+}
+function loadCatalog(cat){
+  document.getElementById("catalog").innerHTML = cat.actions.map((a,i)=>
+    `<button data-i="${i}">${esc(a.label)}<span class="ex ${a.expect}">${a.expect}</span></button>`).join("");
+  document.querySelectorAll("#catalog button").forEach(b=>{
+    b.onclick=()=>{ const a=cat.actions[+b.dataset.i];
+      document.getElementById("toolInput").value=a.tool;
+      document.getElementById("argsInput").value=JSON.stringify(a.args);
+      fireProbe(a.tool, a.args); };
+  });
+}
+
+/* ---- agent ---- */
+async function runAgent(){
+  const go=document.getElementById("agentGo"); go.disabled=true;
+  const meta=document.getElementById("runMeta"); meta.textContent="running the agent live… (real Gemini + broker, ~30–60s)";
+  document.getElementById("agentAnalysis").innerHTML=""; document.getElementById("agentLog").innerHTML="";
+  try{
+    const res=await postJSON("/run",{});
+    if(res.error){ meta.innerHTML=`<span class="err">${esc(res.error)}</span>`; go.disabled=false; return; }
+    meta.innerHTML=`run <b>${esc(res.run_id)}</b> · ${res.receipts.length} mediated calls · server-verified ${res.server_verified?"✓":"✗"} (your browser re-verifies each below)`;
+    const a=res.analysis||{};
+    const text=(a.surface_graph||"")+(a.recommendation?("\n\n— RECOMMENDED LEASE —\n"+a.recommendation):"")+(a.final||"");
+    if(text.trim()) document.getElementById("agentAnalysis").innerHTML=`<div class="analysis">${esc(text.trim())}</div>`;
+    const log=document.getElementById("agentLog");
+    for(const r of res.receipts){
+      await emitCard(log, {
+        tool:r.tool, argsText:r.target||"", capability:r.capability,
+        check:leaseCheck(r.capability, r.reason, {}), verdict:r.decision, reason:r.reason,
+        attack_ids:r.attack_ids, receipt:r,
+      }, false);
+      await sleep(60);
+    }
+  }catch(e){ meta.innerHTML=`<span class="err">agent run failed: ${esc(e.message)}</span>`; }
+  go.disabled=false;
+}
+
+/* ---- boot ---- */
+async function boot(){
+  const conn=document.getElementById("conn"), ct=document.getElementById("connText");
+  if(!(window.crypto&&crypto.subtle)){ conn.className="conn down"; ct.textContent="Web Crypto unavailable — open over https or http://localhost (not file://)"; return; }
+  try{
+    const [lease,pk,cat]=await Promise.all([getJSON("/lease"),getJSON("/pubkey"),getJSON("/catalog")]);
+    leasePanel(lease); loadCatalog(cat);
+    document.getElementById("pkLine").textContent=pk.publicKey+"  ("+pk.alg+")";
+    document.getElementById("probeSec").style.display=""; document.getElementById("agentSec").style.display="";
+    document.getElementById("probeGo").onclick=onProbeGo;
+    document.getElementById("toolInput").addEventListener("keydown",e=>{ if(e.key==="Enter")onProbeGo(); });
+    document.getElementById("agentGo").onclick=runAgent;
+    conn.className="conn live"; ct.textContent="live broker connected";
+  }catch(e){
+    conn.className="conn down";
+    ct.innerHTML=`broker offline (${esc(e.message)}) — start it: <code>uv run uvicorn demo_server:api --port 49620</code>`;
+  }
+}
+boot();
+</script>
+</body>
+</html>
